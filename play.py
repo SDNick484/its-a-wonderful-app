@@ -35,8 +35,10 @@ def _title_id(con, movie_id, service=titles.NETFLIX):
 
 def _stream_options(con, movie_id, digital):
     """The services the TV can open the movie on, best first, each {"service", "name", "owned", "tv_source", "direct"}:
-    our digital copy (Fandango at Home, whatever its status), then subscribed `flatrate` services, then known `free` or
-    `ads` services not set to Ignore, the last two in Subscriptions order. A service needs a tv_source and appears once.
+    our digital copy (Fandango at Home, whatever its status), then subscribed `flatrate` services, then subscribed
+    services with the movie on a `free` or `ads` tier (decision 13, reversed 2026-11-29: free costs nothing, but TMDB
+    lists paid ad plans there too, so only a service we subscribe to counts), the last two in Subscriptions order. A
+    service needs a tv_source and appears once.
     `direct` is true for two options, when the stored title id is digits: Netflix, only when the movie is `flatrate`
     there and Netflix is Subscribed; and our digital copy (the Fandango at Home option that is `owned`), whatever the
     subscription says, when Matinee gave an id for it. Then the TV can start the movie itself. Anything else (Netflix
@@ -62,7 +64,7 @@ def _stream_options(con, movie_id, digital):
         if r["key"] in tiers["flatrate"] and r["status"] == "subscribed":
             add(r)
     for r in services:
-        if (r["key"] in tiers["free"] or r["key"] in tiers["ads"]) and r["status"] != "ignore":
+        if (r["key"] in tiers["free"] or r["key"] in tiers["ads"]) and r["status"] == "subscribed":
             add(r)
     return found
 

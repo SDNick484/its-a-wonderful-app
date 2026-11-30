@@ -146,6 +146,8 @@ def test_options_order(client, ha_play):
     # the cache lists Disney+ before Netflix; Subscriptions order puts Netflix first
     movie_id = movie("Elf", owned=(f"{BLURAY} · {DIGITAL}", SHELF, 1, 1), flatrate=["disney_plus", "netflix"],
                      ads=["peacock"], rent=["apple_tv"])
+    with app.app.app_context():
+        set_status(db(), "peacock", "subscribed")   # an ads listing counts only on a service we subscribe to
     got = options(movie_id)
     assert got == {
         "stream": [{"service": FANDANGO, "name": "Fandango at Home", "owned": True, "direct": False},
@@ -157,8 +159,37 @@ def test_options_order(client, ha_play):
 
 
 def test_free_services_come_after_subscribed_ones_in_services_order(client, ha_play):
+    # Decision 13 (reversed 2026-11-29): free and ads listings count only on a Subscribed service
     movie_id = movie(flatrate=["netflix"], free=["paramount_plus"], ads=["peacock"])
+    with app.app.app_context():
+        set_status(db(), "peacock", "subscribed")
+        set_status(db(), "paramount_plus", "subscribed")
     assert [s["service"] for s in options(movie_id)["stream"]] == ["netflix", "peacock", "paramount_plus"]
+
+
+def test_a_considering_services_ads_tier_is_not_a_stream_option(client, ha_play):
+    movie_id = movie("Home Alone", ads=["peacock"])   # TMDB lists Peacock's ad plan; we don't subscribe to Peacock
+    assert options(movie_id) == {"stream": [], "disc": None, "auto": None}
+    assert play(client, movie_id, status=409)["error"] == "Home Alone isn't on a service we have."
+    assert ha_play.calls == []
+    with app.app.app_context():
+        set_status(db(), "peacock", "subscribed")
+    assert [s["service"] for s in options(movie_id)["stream"]] == ["peacock"]
+
+
+def test_a_considering_services_free_tier_is_not_a_stream_option(client, ha_play):
+    movie_id = movie("Home Alone", free=["paramount_plus"])
+    assert options(movie_id) == {"stream": [], "disc": None, "auto": None}
+    assert ha_play.calls == []
+
+
+def test_our_digital_copy_plays_while_fandango_is_considering(client, ha_play):
+    movie_id = movie("Elf", owned=(DIGITAL, None, 0, 1))
+    with app.app.app_context():
+        set_status(db(), FANDANGO, "considering")
+    assert options(movie_id)["stream"] == [{"service": FANDANGO, "name": "Fandango at Home", "owned": True, "direct": False}]
+    assert play(client, movie_id)["source"] == "Fandango at Home"
+    assert ha_play.bodies == [{"event": "wonderful_play", "mode": "stream", "source": "Fandango at Home", "title": "Elf"}]
 
 
 def test_fandango_listed_once_as_owned(client, ha_play):
@@ -188,6 +219,8 @@ def test_digital_copy_ignores_the_subscription_status(client, ha_play):
     ({"ads": ["The Roku Channel"]}, {}),
     ({"flatrate": ["apple_tv"]}, {"apple_tv": "subscribed"}),          # no tv_source: nothing to open
     ({"ads": ["apple_tv"]}, {}),
+    ({"free": ["paramount_plus"]}, {}),                                # free on a service we only consider
+    ({"ads": ["peacock"]}, {}),                                        # the ad plan of a service we only consider
     ({"ads": ["peacock"]}, {"peacock": "ignore"}),
     ({"rent": ["netflix", "apple_tv"], "buy": ["disney_plus"]}, {}),
     ({}, {}),
@@ -329,10 +362,12 @@ def test_netflix_considering_is_unused(client, ha_play):
     assert play(client, movie_id, {"mode": "stream", "service": "netflix"}, status=409)["error"] == \
            "Klaus can't be played on that service."
     assert ha_play.calls == []
-    with app.app.app_context():   # and not through the ads tier either
+    with app.app.app_context():   # and not through the ads tier either: Considering offers nothing on any tier
         set_providers(db(), movie_id, flatrate=["netflix"], ads=["netflix"])
-    assert options(movie_id)["stream"][0]["direct"] is False
-    assert play(client, movie_id)["direct"] is False and "content_id" not in ha_play.bodies[0]
+    assert options(movie_id)["stream"] == []
+    assert play(client, movie_id, {"mode": "stream", "service": "netflix"}, status=409)["error"] == \
+           "Klaus can't be played on that service."
+    assert ha_play.calls == []
 
 
 @pytest.mark.parametrize("bad", ["80183187; rm", "1234567890123", "80183187/../x", "", " 80183187", "80183187\n", "８０１８３１８７"])
