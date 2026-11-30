@@ -6,6 +6,7 @@ import { showCalendar } from "./calendar.js";
 import { checkPrompt, loadContinue, wireContinue } from "./continue.js";
 import { showDetail, wireDetail } from "./detail.js";
 import { loadMovies, watchPosters } from "./grid.js";
+import { wirePlayButtons } from "./play.js";
 import { wireSearch } from "./search.js";
 import { showSettings } from "./settings.js";
 import { wireSurprise } from "./surprise.js";
@@ -62,6 +63,8 @@ async function start() {
     toast(`Can't reach the app: ${e.message}`);
   }
   watchPosters(document.getElementById("grid"));
+  // Once, here: the grid is redrawn on every search and reload, so a listener added per render would stack.
+  wirePlayButtons(document.getElementById("grid"), loadContinue);
   wireSearch();
   wireSurprise();
   wireContinue();

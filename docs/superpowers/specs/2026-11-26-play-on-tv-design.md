@@ -55,7 +55,7 @@ these are the ones to check while reading.
 | 4 | Disc activity | The Sofabaton's "Watch a Bluray" (`switch.watch_a_bluray`) | Nick |
 | 4a | Streaming and the Sofabaton | Streaming always puts the Sofabaton in "Watch TV" (`switch.watch_tv`) before the app opens, so the physical remote works too. Selecting the app on the TV alone is not enough | Nick |
 | 4b | Owned only as a digital copy | It gets a Play button that opens Fandango at Home | Nick |
-| 5 | Where main-page Play sits | Continue Watching and the Surprise picks only; the big grid stays tap-to-open (mockup A) | Claude's call (Nick: "looks great") |
+| 5 | Where main-page Play sits | Continue Watching, the Surprise picks and (changed 2026-11-29) the big grid's posters, each a ▶ in the poster's bottom-left corner; it was "the big grid stays tap-to-open (mockup A)" | Claude's call (Nick: "looks great"); the grid's ▶ is Nick's call, 2026-11-29 |
 | 6 | A tap also marks **Watch tonight** | Yes | Claude's call |
 | 7 | Two subscribed services have it | The first in the Subscriptions order (`services` rowid order) | Claude's call |
 | 8 | Main page, disc only | Play starts the disc and shows the shelf | Claude's call |
@@ -203,7 +203,7 @@ under the section.
   is also **Keep watching tonight**.
 - **Surprise picks:** each of the three picks with an `auto` option gets a ▶ button on its card (44 px, with an
   accessible name like "Play Home Alone on the TV"). Tapping the rest of the card still opens the movie's page.
-- **The big grid:** no Play. Posters open the movie's page, as now.
+- **The big grid:** each poster with an `auto` option gets the same ▶ in its bottom-left corner (the star keeps the bottom-right), a button beside the card's link, 44 px, same accessible name. Nick decided this on 2026-11-29, reversing decision 5's "the grid stays tap-to-open"; the Surprise picks' ▶ moved to the same corner and look. Tapping the rest of a poster still opens the movie's page.
 
 Main-page Play sends `mode: "auto"`. Its messages show as a toast: "Opening Disney+ on the Family Room TV…", then
 §5.3's result. For a disc the toast carries the shelf line and stays until dismissed, since someone has to read it

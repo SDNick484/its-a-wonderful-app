@@ -115,7 +115,7 @@ def test_subscribing_changes_the_card_and_survives_a_reload(browser, seeded):   
     page.wait_for_selector(".svc")
     peacock = page.locator(".svc", has_text="Peacock")
     peacock.get_by_role("button", name="Subscribed").click()
-    page.wait_for_function("document.querySelector('.movie-card:nth-child(3) .card-where')?.textContent === 'On Peacock'")
+    page.wait_for_function("document.querySelector('.card-cell:nth-child(3) .card-where')?.textContent === 'On Peacock'")
     page.click("#settings-back")
     page.wait_for_selector("#grid-view", state="visible")
     assert _where(page, "The Peacock Parade") == "On Peacock"
@@ -134,7 +134,7 @@ def test_ignore_hides_a_service_and_a_failed_save_puts_the_button_back(browser, 
     page.click("#settings-btn")
     page.wait_for_selector(".svc")
     page.locator(".svc", has_text="Peacock").get_by_role("button", name="Ignore").click()
-    page.wait_for_function("document.querySelector('.movie-card:nth-child(3) .card-where')?.textContent === 'Rent or buy'")
+    page.wait_for_function("document.querySelector('.card-cell:nth-child(3) .card-where')?.textContent === 'Rent or buy'")
     page.route("**/api/services", lambda route: route.fulfill(status=500, content_type="application/json", body='{"error": "disk full"}')
                if route.request.method == "PUT" else route.continue_())
     page.locator(".svc", has_text="Hulu").get_by_role("button", name="Considering").click()

@@ -70,6 +70,9 @@
   --shadow-color: light-dark(rgb(30 40 60 / .22), rgb(0 0 0 / .45));
   --shadow: 0 6px 24px var(--shadow-color);
   --header-bg: light-dark(rgb(238 242 246 / .92), rgb(11 11 14 / .92));
+  --play-scrim: light-dark(rgb(14 14 18 / .84), rgb(11 11 14 / .86));   /* the ▶ over a poster: its disc, ring and glyph */
+  --play-ring: light-dark(rgb(255 255 255 / .55), rgb(255 255 255 / .3));
+  --play-ink: light-dark(#fbf7ee, #f3ead8);
   --ph-from: light-dark(#dfe6ee, #242430);   /* the titled poster placeholder */
   --ph-to: light-dark(#cdd6e1, #13131a);
   --tap: 44px;            /* minimum tap target (spec §4) */
@@ -218,6 +221,61 @@ main {
 }
 .grid:empty {
   display: none;
+}
+
+/* A grid cell: the card's link and, beside it, the ▶ (spec 2026-11-26 §5.5). min-width: 0 keeps three columns at 360 px. */
+.card-cell {
+  position: relative;
+  min-width: 0;
+}
+
+/* The ▶ on a poster (the big grid's and the Surprise picks'): a 44 px target in the poster's bottom-left corner, drawn as a
+   smaller round disc with a dark scrim and a light ring, so it reads over any poster, a placeholder and a greyed cover. The
+   star holds the bottom-right. .play-slot is a box the size of the poster (the cell is as wide as the poster and the poster is
+   2:3), so the corner is the poster's whatever the lines below it take; it lets every tap through but the button's. */
+.play-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  pointer-events: none;
+}
+.play-btn {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  isolation: isolate;
+  width: var(--tap);
+  height: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--play-ink);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  pointer-events: auto;
+}
+.play-btn::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--play-scrim);
+  border: 1px solid var(--play-ring);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .6);
+}
+.play-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
 }
 
 .movie-card {
@@ -761,20 +819,10 @@ main {
 .surprise-picks {
   margin-bottom: var(--s3);
 }
-/* A pick: the card, and the ▶ Play button over its poster's top-right corner (beside the card's link, not in it) */
+/* A pick: the card, and the ▶ over its poster's bottom-left corner (beside the card's link, not in it; see .play-btn) */
 .pick {
   position: relative;
   min-width: 0;
-}
-.pick-play {
-  position: absolute;
-  top: var(--s2);
-  right: var(--s2);
-  width: var(--tap);
-  height: var(--tap);
-  padding: 0;
-  border-radius: 50%;
-  box-shadow: var(--shadow);
 }
 .surprise-again {
   width: 100%;

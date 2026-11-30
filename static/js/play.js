@@ -1,7 +1,8 @@
 // It's a Wonderful App: Play on the Family Room TV (design 2026-11-26, §5.3, §5.4). playHtml draws the movie page's
 // section; startPlay owns the tap: one request at a time, the messages, and the watch for the TV to say it got there.
-// The main page (Task 5) calls startPlay with sayInToast, so nothing here touches the movie's page.
-import { api, esc, toast, tvIsOn } from "./core.js";
+// The main page calls startPlay with sayInToast, so nothing here touches the movie's page: playButtonHtml draws the ▶ over a
+// poster's corner (the big grid's and the Surprise picks'), and wirePlayButtons wires a container's ▶ once, at start-up.
+import { api, esc, state, toast, tvIsOn } from "./core.js";
 
 const PLAY_POLL_MS = 3000;       // ask where the TV is this often...
 const PLAY_WAIT_MS = 90000;      // ...for this long, then say it didn't answer
@@ -143,4 +144,35 @@ function sayInToast(text, sticky) {
   toast(text, sticky ? 0 : undefined);
 }
 
-export { playHtml, sayInToast, startPlay };
+// ================================================================= the ▶ on a poster
+// The ▶ over a poster's bottom-left corner, for a card that sits in a positioned box (.card-cell, .pick) whose first child
+// is the card's link. "" when nothing can play the movie (play is null while Play on TV is off, and play.auto is null when
+// no way is left). The .play-slot is a box the size of the poster (2:3, the cell's width), so the button's `bottom: 0` lands on
+// the poster's corner whatever the title, year, why line or where line below it; the slot lets every tap but the button's
+// through to the link. The button is beside the link, not in it: a tap on it never opens the movie's page.
+function playButtonHtml(m) {
+  if (!m.play?.auto) return "";
+  return `<span class="play-slot"><button type="button" class="play-btn" data-play-movie="${m.id}"`
+    + ` aria-label="${esc(`Play ${m.title} on the TV`)}">\u25B6\uFE0E</button></span>`;
+}
+
+// ▶ on a poster: the TV starts the movie (mode "auto": the rule play.options settles, §5.2) and the answer shows as a toast.
+async function playMovie(movieId) {
+  const m = state.movies.find(x => x.id === movieId);
+  if (!m) return null;
+  return startPlay(m, { mode: "auto" }, sayInToast);
+}
+
+// One click listener on `root` for every [data-play-movie] inside it, added once at start-up: the grid and the picks are
+// redrawn from innerHTML, so a listener on a button would be lost and one added per render would stack. `after` runs when the
+// server has answered (the Continue Watching row reloads: a play may have started a viewing).
+function wirePlayButtons(root, after) {
+  root.addEventListener("click", async e => {
+    const btn = e.target.closest("[data-play-movie]");
+    if (!btn) return;
+    await playMovie(Number(btn.dataset.playMovie));
+    after();
+  });
+}
+
+export { playButtonHtml, playHtml, sayInToast, startPlay, wirePlayButtons };

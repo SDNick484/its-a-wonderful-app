@@ -459,9 +459,13 @@ def test_surprise_pick_play_does_not_open_the_page(browser, on, viewport):      
         seed(title, flatrate=["netflix"])
     page, errors = open_page(browser, on, viewport)
     draw(page)
-    assert page.locator("#surprise-picks .pick-play").count() == 3
+    assert page.locator("#surprise-picks .play-btn").count() == 3
     hash_before = page.evaluate("location.hash")
-    first = page.locator("#surprise-picks .pick-play").first
+    corner = page.evaluate("""() => [...document.querySelectorAll('#surprise-picks .pick')].map(c => {
+        const b = c.querySelector('.play-btn').getBoundingClientRect(), p = c.querySelector('.poster-wrap').getBoundingClientRect();
+        return [Math.abs(b.left - p.left), Math.abs(b.bottom - p.bottom)]; })""")
+    assert len(corner) == 3 and all(max(c) <= 1 for c in corner), corner       # the same bottom-left spot as the grid's
+    first = page.locator("#surprise-picks .play-btn").first
     label = first.get_attribute("aria-label")
     assert label.startswith("Play ") and label.endswith(" on the TV")
     first.click()
@@ -493,7 +497,7 @@ def test_no_play_button_when_nothing_applies(browser, on):          # noqa: F811
         if streamable & set(page.eval_on_selector_all("#surprise-picks .card-title", "els => els.map(e => e.textContent)")):
             break
     cards = page.eval_on_selector_all("#surprise-picks .pick", """els => els.map(e => [e.querySelector('.card-title').textContent,
-        e.querySelectorAll('.pick-play').length])""")
+        e.querySelectorAll('.play-btn').length])""")
     assert any(n for _, n in cards) and any(not n for _, n in cards)       # both kinds are on screen
     assert all(bool(n) == (title in streamable) for title, n in cards), cards
     assert errors == []
@@ -506,19 +510,206 @@ def test_no_play_buttons_when_off(browser, env):          # noqa: F811
     page, errors = open_page(browser, env)                 # HA_PLAY_WEBHOOK_URL is empty
     page.wait_for_selector("#continue-row .continue-item")
     draw(page)
-    assert page.locator(".pick-play, .continue-play").count() == 0 and errors == []
+    assert page.locator(".play-btn, .continue-play").count() == 0 and errors == []
 
 
-def test_grid_has_no_play_buttons(browser, on):          # noqa: F811
-    seed_paused("Elf", flatrate=["netflix"])
+# ------------------------------------------------------------------------------------------------ the big grid's ▶
+# Decision 5 of the design said the big grid stays tap-to-open, and test_grid_has_no_play_buttons pinned it. The owner reversed
+# it on 2026-11-29 (the grid's posters carry the ▶, as Matinee's do), so that test is replaced by the ones below.
+def seed_fandango_id(movie_id, title_id=None):
+    with app.app.app_context():
+        con = app.get_db()
+        con.execute("INSERT INTO service_titles (movie_id, service, title_id, manual, checked_at) VALUES (?, 'fandango_at_home', ?, 0, ?)",
+                    (movie_id, title_id or ELF_ID, app.now_iso()))
+        con.commit()
+
+
+def grid_play_labels(page):
+    return page.eval_on_selector_all("#grid .play-btn", "els => els.map(e => e.getAttribute('aria-label'))")
+
+
+def test_grid_play_buttons_are_the_playable_movies(browser, on):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])                 # a service we subscribe to
+    seed("Prancer", disc=True)                               # the disc
+    seed("Elf", digital=True)                                # our digital copy
+    seed("The Polar Express", flatrate=["peacock"])          # only a service we are considering: nothing plays it
+    seed("Arthur Christmas", rent=["netflix"])               # rent or buy is not a way to play
+    seed("Klaus")                                            # nowhere at all
+    seed_paused("Jingle All the Way", flatrate=["netflix"])  # a movie in Continue Watching has its ▶ on the grid too
+    page, errors = open_page(browser, on)
+    assert page.locator("#grid .movie-card").count() == 7
+    assert sorted(grid_play_labels(page)) == sorted(f"Play {t} on the TV" for t in ("Home Alone", "Prancer", "Elf", "Jingle All the Way"))
+    cells = page.eval_on_selector_all(
+        "#grid .card-cell", "els => els.map(e => [e.querySelector('.card-title').textContent, e.querySelectorAll('.play-btn').length])")
+    assert all(n == (t in ("Home Alone", "Prancer", "Elf", "Jingle All the Way")) for t, n in cells), cells
+    assert page.locator("#grid a button, #grid .movie-card .play-btn").count() == 0       # a button never sits inside the link
+    assert errors == []
+
+
+def test_a_watched_recently_card_keeps_its_play_button(browser, on):          # noqa: F811
+    movie_id = seed("Home Alone", flatrate=["netflix"])
+    with app.app.app_context():
+        con = app.get_db()
+        con.execute("INSERT INTO viewings (movie_id, started_on, status, finished_on) VALUES (?, '2026-12-10', 'finished', '2026-12-10')", (movie_id,))
+        con.commit()
+    page, errors = open_page(browser, on)
+    assert page.locator("#grid .movie-card.watched").count() == 1 and page.locator("#grid .play-btn").count() == 1
+    assert errors == []
+
+
+def test_no_grid_play_buttons_when_off(browser, env):          # noqa: F811
     seed("Home Alone", disc=True, flatrate=["netflix"])
     seed("Prancer", flatrate=["netflix"])
+    page, errors = open_page(browser, env)                  # HA_PLAY_WEBHOOK_URL is empty
+    assert page.locator("#grid .movie-card").count() == 2
+    assert page.locator("#grid .play-btn, #grid button, .play-slot").count() == 0 and errors == []
+
+
+def tap_grid_play(page, title):
+    page.click(f"#grid .card-cell:has(.card-title:text-is('{title}')) .play-btn")
+
+
+def test_grid_play_starts_an_owned_fandango_copy_itself(browser, on):          # noqa: F811
+    seed_fandango_id(seed("Elf", digital=True))
+    seed("Home Alone", flatrate=["netflix"])
+    on.hook.delay = 0.4                                      # long enough to read the opening line
+    page, errors = open_page(browser, on, wait=5000)
+    tap_grid_play(page, "Elf")
+    wait_toast(page, "Starting Elf on Fandango at Home…")
+    wait_for(lambda: len(on.hook.calls) == 1)
+    assert on.hook.calls == [{"event": "wonderful_play", "mode": "stream", "source": "Fandango at Home", "title": "Elf",
+                              "content_id": ELF_ID}]
+    wait_toast(page, "Sent to the TV.")
+    assert page.evaluate("location.hash") in ("", "#/") and page.is_visible("#grid-view") and errors == []
+
+
+def test_grid_play_starts_netflix_with_a_title_id(browser, on):          # noqa: F811
+    seed_netflix()
+    on.hook.delay = 0.4
+    page, errors = open_page(browser, on, wait=5000)
+    tap_grid_play(page, "Klaus")
+    wait_toast(page, "Starting Klaus on Netflix…")
+    wait_for(lambda: len(on.hook.calls) == 1)
+    assert on.hook.calls == [{"event": "wonderful_play", "mode": "stream", "source": "Netflix", "title": "Klaus", "content_id": KLAUS_ID}]
+    wait_toast(page, "Sent to the TV.")
+    assert page.evaluate("location.hash") in ("", "#/") and errors == []
+
+
+def test_grid_play_opens_another_subscribed_service(browser, on):          # noqa: F811
+    seed("Home Alone", flatrate=["disney_plus"])
+    on.hook.delay = 0.4
+    page, errors = open_page(browser, on, wait=5000)
+    tap_grid_play(page, "Home Alone")
+    wait_toast(page, "Opening Disney+ on the Family Room TV…")
+    wait_for(lambda: len(on.hook.calls) == 1)
+    assert on.hook.calls == [{"event": "wonderful_play", "mode": "stream", "source": "Disney+", "title": "Home Alone"}]
+    wait_toast(page, "Sent to the TV.")
+    assert page.evaluate("location.hash") in ("", "#/") and errors == []
+
+
+def test_grid_play_of_a_disc_keeps_the_shelf_toast(browser, on):          # noqa: F811
+    seed("Prancer", disc=True)
     page, errors = open_page(browser, on)
-    page.wait_for_selector("#continue-row .continue-play")
-    draw(page)
-    assert page.locator("#continue-row .continue-play, #surprise-picks .pick-play").count() == 4     # the control: they are there
-    assert page.locator("#grid .movie-card").count() == 3
-    assert page.locator("#grid .pick-play, #grid .continue-play, #grid button").count() == 0 and errors == []
+    tap_grid_play(page, "Prancer")
+    wait_toast(page, f"Sent to the TV. {SHELF_LINE}: go get it!")
+    assert on.hook.calls[0]["mode"] == "disc"
+    page.wait_for_timeout(5000)                              # not the 4-second kind
+    assert page.evaluate("document.getElementById('toast').classList.contains('show')") and errors == []
+
+
+def test_the_rest_of_the_grid_card_still_opens_the_page(browser, on):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])
+    page, errors = open_page(browser, on)
+    page.click("#grid .card-title")
+    page.wait_for_function("location.hash.startsWith('#/m/')")
+    page.wait_for_selector("#detail .detail-title")
+    assert on.hook.calls == [] and errors == []
+
+
+def test_a_grid_double_tap_sends_one_request(browser, on):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])
+    on.hook.delay = 0.5                                      # the first request is still in flight for the second tap
+    page, errors = open_page(browser, on)
+    page.evaluate("() => { const b = document.querySelector('#grid .play-btn'); b.click(); b.click(); }")
+    wait_toast(page, "Sent to the TV.")
+    page.wait_for_timeout(400)
+    assert len(on.hook.calls) == 1 and errors == []
+
+
+def test_second_visit_to_the_grid(browser, on):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])
+    seed("Prancer", flatrate=["netflix"])
+    page, errors = open_page(browser, on)
+    loads = continue_loads(page)
+    page.click("#grid .movie-card >> text=Prancer")           # to a movie's page and back
+    page.wait_for_selector("#detail-where")
+    page.click("#back-link")
+    page.wait_for_selector("#grid-view", state="visible")
+    page.fill("#search-input", "home")                        # the grid is redrawn by a search, then by clearing it
+    page.wait_for_function("document.querySelectorAll('#grid .card-cell').length === 1")
+    page.fill("#search-input", "")
+    page.wait_for_function("document.querySelectorAll('#grid .card-cell').length === 2")
+    for expected in (1, 2):
+        before = len(loads)
+        tap_grid_play(page, "Home Alone" if expected == 1 else "Prancer")
+        wait_for(lambda: len(on.hook.calls) == expected)
+        settle(page, loads, before + 1)
+        assert len(on.hook.calls) == expected              # one request for the tap, not one per render
+        assert len(loads) == before + 1                    # and the row reloaded once
+    assert [c["title"] for c in on.hook.calls] == ["Home Alone", "Prancer"] and errors == []
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_grid_play_buttons_fit(browser, on, viewport):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])
+    seed("A Very Long Christmas Title That Wraps Onto Several Lines Of The Card", flatrate=["netflix"])
+    seed("Prancer", disc=True)
+    seed("Elf", flatrate=["netflix"])
+    page, errors = open_page(browser, on, viewport)
+    lefts = page.eval_on_selector_all("#grid .card-cell", "els => els.map(e => Math.round(e.getBoundingClientRect().left))")
+    assert len(set(lefts[:3])) == 3 and lefts[3] == lefts[0], lefts           # three columns
+    boxes = page.evaluate("""() => [...document.querySelectorAll('#grid .card-cell')].map(c => {
+        const b = c.querySelector('.play-btn').getBoundingClientRect(), p = c.querySelector('.poster-wrap').getBoundingClientRect();
+        const s = c.querySelector('.rating-slot').getBoundingClientRect();
+        return {w: b.width, h: b.height, inside: b.left >= p.left - 0.5 && b.bottom <= p.bottom + 0.5 && b.top >= p.top && b.right <= p.right,
+                corner: [Math.abs(b.left - p.left), Math.abs(b.bottom - p.bottom)], apart: b.right <= s.left || s.width === 0};
+    })""")
+    assert len(boxes) == 4
+    for b in boxes:
+        assert b["w"] >= 44 and b["h"] >= 44, b
+        assert b["inside"] and max(b["corner"]) <= 1, b                       # inside the poster's box, at its bottom-left
+        assert b["apart"], b                                                  # clear of the star
+    assert _side_scroll(page) <= 0 and errors == []
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_grid_play_button_clears_the_star(browser, on, viewport):          # noqa: F811
+    seed("Home Alone", flatrate=["netflix"])
+    page, errors = open_page(browser, on, viewport)
+    # the widest stars: 9.5 against the whole 44 px target, a perfect 10.0 against the disc drawn in it (32 px, centred)
+    for text, inset in (("9.5", 0), ("10.0", 6)):
+        page.evaluate("(t) => { document.querySelector('#grid .rating-slot').innerHTML = `<span class=\"star\">★ ${t}</span>`; }", text)
+        b = page.evaluate("""() => { const c = document.querySelector('#grid .card-cell');
+            const p = c.querySelector('.play-btn').getBoundingClientRect(), s = c.querySelector('.star').getBoundingClientRect();
+            return [p.right, s.left]; }""")
+        assert b[0] - inset <= b[1], (text, b)                                # side by side, never overlapping
+    assert errors == []
+
+
+def test_grid_play_button_contrast(browser, on):          # noqa: F811
+    """The glyph on its disc, with the disc over a white poster (the brightest it can be), in the light and the dark scheme."""
+    seed("Home Alone", flatrate=["netflix"])
+    for scheme in ("light", "dark"):
+        page, errors = open_page(browser, on, color_scheme=scheme)
+        page.add_style_tag(content=".poster-wrap, .poster-ph, .poster-img { background: #fff !important; } .play-btn { color: transparent !important; }")
+        ink = rgb_of(page.evaluate("""() => { const e = document.createElement('i'); e.style.color = 'var(--play-ink)';
+            document.body.appendChild(e); const c = getComputedStyle(e).color; e.remove(); return c; }"""))
+        box = page.evaluate("""(() => { const r = document.querySelector('#grid .play-btn').getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2]; })()""")
+        disc = pixel(page, box[0], box[1])
+        assert ratio(ink, disc) >= 4.5, (scheme, ink, disc, round(ratio(ink, disc), 2))
+        assert errors == []
+        page.close()
 
 
 def test_disc_toast_stays(browser, on):          # noqa: F811
@@ -526,7 +717,7 @@ def test_disc_toast_stays(browser, on):          # noqa: F811
         seed(title, disc=True)
     page, errors = open_page(browser, on)
     draw(page)
-    page.click("#surprise-picks .pick-play")
+    page.click("#surprise-picks .play-btn")
     wait_toast(page, f"Sent to the TV. {SHELF_LINE}: go get it!")
     assert on.hook.calls[0]["mode"] == "disc" and on.hook.calls[0]["source"] == "AV Receiver"
     page.wait_for_timeout(5000)                           # not the 4-second kind
@@ -553,13 +744,13 @@ def test_double_tap_sends_one_request(browser, on):          # noqa: F811
     on.hook.delay = 0.5                                   # the first request is still in flight for the second tap
     page, errors = open_page(browser, on)
     draw(page)
-    page.evaluate("() => { const b = document.querySelector('#surprise-picks .pick-play'); b.click(); b.click(); }")
+    page.evaluate("() => { const b = document.querySelector('#surprise-picks .play-btn'); b.click(); b.click(); }")
     wait_toast(page, "Sent to the TV.")
     page.wait_for_timeout(400)
     assert len(on.hook.calls) == 1
     on.hook.calls.clear()                                  # nor can a second button start another while one is pending
     page.evaluate("() => { document.querySelector('#continue-row .continue-play').click();"
-                  " document.querySelector('#surprise-picks .pick-play').click(); }")
+                  " document.querySelector('#surprise-picks .play-btn').click(); }")
     wait_toast(page, "Sent to the TV.")
     page.wait_for_timeout(400)
     assert len(on.hook.calls) == 1 and errors == []
@@ -578,7 +769,7 @@ def test_second_visit_to_the_main_page(browser, on):          # noqa: F811
     page.click("#back-link")
     page.wait_for_selector("#grid-view", state="visible")
     draw(page)
-    for sel, expected in (("#surprise-picks .pick-play", 1), ("#continue-row .continue-play", 2)):
+    for sel, expected in (("#surprise-picks .play-btn", 1), ("#continue-row .continue-play", 2)):
         before = len(loads)
         page.click(sel)
         wait_for(lambda: len(on.hook.calls) == expected)
@@ -596,15 +787,15 @@ def test_play_buttons_fit(browser, on, viewport):          # noqa: F811
     page, errors = open_page(browser, on, viewport)
     page.wait_for_selector("#continue-row .continue-play")
     draw(page)
-    sizes = page.eval_on_selector_all(".pick-play, .continue-play", "els => els.map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; })")
+    sizes = page.eval_on_selector_all("#surprise-picks .play-btn, .continue-play",
+                                      "els => els.map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; })")
     assert len(sizes) >= 4 and all(w >= 44 and h >= 44 for w, h in sizes), sizes
     for sel in ("#surprise-picks .movie-card", "#continue-row .continue-item"):
         lefts = page.eval_on_selector_all(sel, "els => els.map(e => Math.round(e.getBoundingClientRect().left))")
         assert len(lefts) == 3 and len(set(lefts)) == 3, (sel, lefts)         # three columns remain
-    for sel in (".pick-play", ".continue-play"):
-        colors = page.evaluate("(s) => { const c = getComputedStyle(document.querySelector(s)); return [c.color, c.backgroundColor]; }", sel)
-        assert ratio(rgb_of(colors[0]), rgb_of(colors[1])) >= 4.5, (sel, colors)
-    inside = page.evaluate("""() => [...document.querySelectorAll('.pick-play')].every(b => {
+    colors = page.evaluate("(s) => { const c = getComputedStyle(document.querySelector(s)); return [c.color, c.backgroundColor]; }", ".continue-play")
+    assert ratio(rgb_of(colors[0]), rgb_of(colors[1])) >= 4.5, colors
+    inside = page.evaluate("""() => [...document.querySelectorAll('#surprise-picks .play-btn')].every(b => {
         const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })""")
     assert inside and _side_scroll(page) <= 0 and errors == []
 
