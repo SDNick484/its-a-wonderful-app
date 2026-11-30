@@ -1,5 +1,6 @@
 // It's a Wonderful App: the poster grid. Loads the list into state.movies and draws a card for each movie.
 import { api, esc, state, toast } from "./core.js";
+import { playButtonHtml } from "./play.js";
 import { starText } from "./rating.js";
 
 // A poster, or (no poster, or one that won't load) a placeholder carrying the movie's title.
@@ -27,17 +28,18 @@ function starHtml(m) {
   return text ? `<span class="star" data-source="${esc(m.rating_source)}" aria-label="Rated ${m.family_rating.toFixed(1)}">${text}</span>` : "";
 }
 
-// A movie watched in the last 45 days gets a greyed cover (class `watched`, style.css); the card still opens it.
+// A movie watched in the last 45 days gets a greyed cover (class `watched`, style.css); the card still opens it. The cell
+// holds the link and, when something can play the movie, the ▶ beside it (never inside the link).
 function cardHtml(m) {
   const label = (m.year ? `${m.title} (${m.year})` : m.title) + (m.watched_recently ? ", watched recently" : "");
   const first = (m.where_to_watch || [])[0];   // the best place to watch it (spec §7.2)
-  return `<a class="movie-card${m.watched_recently ? " watched" : ""}" href="#/m/${m.id}" aria-label="${esc(label)}">`
+  return `<div class="card-cell"><a class="movie-card${m.watched_recently ? " watched" : ""}" href="#/m/${m.id}" aria-label="${esc(label)}">`
     + `<div class="poster-wrap">${posterHtml(m)}<span class="rating-slot">${starHtml(m)}</span></div>`
     + `<div class="card-title">${esc(m.title)}</div>`
     + (m.year ? `<div class="card-year">${m.year}</div>` : "")
     + (state.whys[m.id] ? `<div class="card-why">${esc(state.whys[m.id])}</div>` : "")
     + (first ? `<div class="card-where" data-kind="${esc(first.kind)}">${esc(first.label)}</div>` : "")
-    + `</a>`;
+    + `</a>${playButtonHtml(m)}</div>`;
 }
 
 // Draws the cards the search left showing (state.shownIds), or all of them.
