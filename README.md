@@ -180,7 +180,7 @@ and the build plan is [`docs/superpowers/plans/2026-11-18-its-a-wonderful-app.md
   `GET /api/tv` → `{"state": "on", "source": "Disney+", "at": "2026-12-12T19:31:04-08:00"}` (all `null` before the
   first event; `source` is `null` when the event had none).
 - **Play on the Family Room TV (the movie's page).** With `HA_PLAY_WEBHOOK_URL` set, a movie's detail view has a
-  **Play on the Family Room TV** section above "Where to watch", when something can play the movie: a disc box (the
+  **Play on the Family Room TV** section above "Where to watch", when something can play the movie (a free or free-with-ads listing counts only on a service you subscribe to): a disc box (the
   shelf line and **Start the disc**) when Matinee holds a physical copy, and a box per service (**Stream it**, or
   **Stream it on Disney+** when there is more than one; our digital copy reads "Our digital copy · Fandango at
   Home"). Either button marks the movie for tonight (like **Watch tonight**), asks Home Assistant to start it, and

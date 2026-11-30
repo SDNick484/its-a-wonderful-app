@@ -63,7 +63,7 @@ these are the ones to check while reading.
 | 10 | Feedback | "Opening Disney+ on the Family Room TV…", then confirmed from the TV's own events, or "The TV didn't answer" after 90 seconds | Claude's call |
 | 11 | How the app reaches Home Assistant | A second Home Assistant webhook (like `HA_WEBHOOK_URL`), not a long-lived token: the app can do this one thing in Home Assistant and nothing else | Claude's call |
 | 12 | Who may press Play | Any signed-in editor, on the LAN or through Cloudflare. No extra confirm | Claude's call |
-| 13 | Free services | A free or free-with-ads service counts for streaming only when it is in `data/services.json` with a `tv_source` and not set to Ignore, and only after subscribed ones | Claude's call |
+| 13 | Free services | A free or free-with-ads service counts for streaming only when it is in `data/services.json` with a `tv_source` and is **Subscribed**, and only after subscribed ones. Reversed 2026-11-29 (was: any service not set to Ignore): TMDB lists paid ad plans such as Peacock's under `ads`, so Play never opens a service we don't subscribe to | Claude's call; reversed by Nick, 2026-11-29 |
 | 14 | Movie page, several services | One stream row per launchable service, subscribed first, each with its own button | Claude's call |
 | 15 | Order for main-page Play | Our digital copy, then subscribed services, then free (with ads) services, then the disc | Nick |
 | 16 | Which discs get **Start the disc** | Any physical copy, whatever its format | Nick |
@@ -104,8 +104,8 @@ Everything in `CLAUDE.md` applies. The ones that shape this:
 For a movie, from the cache only (no TMDB or Matinee call):
 
 - **Stream options**, in order (decision 15): our digital copy (below); then every service that has the movie in
-  TMDB's `flatrate` tier, is **Subscribed**, and has a `tv_source`, in Subscriptions order; then every known service with the movie in `free` or `ads`, not set
-  to Ignore, with a `tv_source`. A service appears once. A provider the app doesn't know, a service with no
+  TMDB's `flatrate` tier, is **Subscribed**, and has a `tv_source`, in Subscriptions order; then every **Subscribed** service with the movie in `free` or `ads` and a `tv_source` (reversed 2026-11-29 by Nick:
+  it was "not set to Ignore", which let TMDB's paid ad plans through). A service appears once. A provider the app doesn't know, a service with no
   `tv_source` (Apple TV today), and anything rent-or-buy are never stream options.
 - **Our digital copy** (decision 4b): when Matinee holds a digital copy, Fandango at Home is a stream option,
   marked `"owned": true`, whatever its Subscriptions status and whether or not TMDB lists the movie there. It
@@ -251,8 +251,8 @@ Home Assistant.
    existing test still passes untouched. `tests/conftest.py` blanks the new setting as it does `HA_WEBHOOK_URL`,
    so a developer's `.env` can't turn the feature on in tests.
 3. A movie that is `flatrate` only on a service set to **Considering** or **Ignore**, on an unknown provider, or
-   rent-only: no stream option, and `mode: "stream"` is a 409. (Free or free-with-ads on a known service that is
-   not Ignore is a stream option whatever its status, §5.1: free costs nothing.)
+   rent-only: no stream option, and `mode: "stream"` is a 409. (Free or free-with-ads on a service that is not
+   Subscribed is not a stream option, §5.1, reversed 2026-11-29 by Nick: TMDB lists paid ad plans as `ads`.)
 4. Owned and streamable: `auto` is `stream` (decision 3). Owned only as a digital copy: one stream option,
    Fandango at Home, no disc option, and the TV hook opens a session on `Fandango at Home`, not `AV Receiver`.
    Digital copy and also on Netflix: `auto` opens Fandango at Home. A v1 database migrates and gives the same answers before and
