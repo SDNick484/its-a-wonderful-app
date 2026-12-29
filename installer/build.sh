@@ -5,8 +5,24 @@ cd "$(dirname "$0")/.."
 STAGE=$(mktemp -d /tmp/wonderful-stage.XXXXXX 2>/dev/null || mktemp -d -t wonderful-stage.XXXXXX 2>/dev/null || mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p dist "$STAGE/wonderful"
-cp -r app.py ai.py settings.py common.py db.py auth.py tmdb.py images.py matinee.py movies.py people.py providers.py randomizer.py ratings.py worth.py search.py sync.py ha.py play.py viewings.py watched_days.py themes.py wikidata.py titles.py README.md .env.example ops static "$STAGE/wonderful/"
-mkdir -p "$STAGE/wonderful/data" && cp data/seed-movies.json data/services.json "$STAGE/wonderful/data/"
+# What the app needs to run comes from deploy/build.sh, which also builds ha-deploy's releases: one list for both.
+HADEPLOY_OUT="$STAGE/wonderful" sh deploy/build.sh
+cp README.md .env.example "$STAGE/wonderful/"
+mkdir "$STAGE/wonderful/deploy"
+cp deploy/wonderful.initd "$STAGE/wonderful/deploy/"   # the installer installs it as /etc/init.d/wonderful
+
+# COMMIT: what this build is, for /healthz. Line 1 is the full commit SHA and line 2 owner/name of a GitHub origin (else
+# empty), the two lines ha-deploy writes into a release. Only when this folder is itself the top of a checkout: a source
+# archive unpacked inside another repository must not name that repository's commit.
+if PREFIX=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$PREFIX" ] && SHA=$(git rev-parse --verify -q 'HEAD^{commit}'); then
+  REPO=$(git config --get remote.origin.url | sed -n 's#^.*github\.com[:/]\([A-Za-z0-9-]*/[A-Za-z0-9._-]*\)$#\1#p' | sed 's/\.git$//')
+  printf '%s\n%s\n' "$SHA" "$REPO" > "$STAGE/wonderful/COMMIT"
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "warning: this tree has uncommitted changes, and /healthz will report the commit they are based on" >&2
+  fi
+else
+  echo "warning: not a git checkout: no COMMIT in the payload, so /healthz will not report a commit" >&2
+fi
 
 # Clean cache directories portably (avoid find -exec + which BusyBox find can reject)
 find "$STAGE" \( -name __pycache__ -o -name .pytest_cache \) -exec rm -rf {} \; 2>/dev/null || true

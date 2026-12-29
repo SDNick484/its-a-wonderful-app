@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 HEAD = (ROOT / "installer" / "setup-head.sh").read_text(encoding="utf-8")
-BUILD = (ROOT / "installer" / "build.sh").read_text(encoding="utf-8")
+INITD = (ROOT / "deploy" / "wonderful.initd").read_text(encoding="utf-8")
 ENV = (ROOT / ".env.example").read_text(encoding="utf-8")
 SETTINGS = (ROOT / "settings.py").read_text(encoding="utf-8")
 
@@ -30,14 +30,8 @@ def env_keys():
     return re.findall(r"^([A-Z][A-Z0-9_]*)=", ENV, re.M)
 
 
-def init_script():
-    m = re.search(r"cat > /etc/init\.d/wonderful <<'EOF'\n(.*?)\nEOF\n", HEAD, re.S)
-    assert m, "wonderful init script heredoc not found"
-    return m.group(1)
-
-
 def init_exports():
-    line = next(l for l in init_script().splitlines() if l.startswith("export PORT "))
+    line = next(l for l in INITD.splitlines() if l.startswith("export PORT "))
     return line.split()[1:]
 
 
@@ -106,10 +100,23 @@ def test_packages_and_folders():
 
 
 def test_init_script():
-    s = init_script()
+    s = INITD
+    subprocess.run(["sh", "-n", str(ROOT / "deploy" / "wonderful.initd")], check=True)
+    # a plain install gets the tracked file; under release mode ha-deploy installs it from the release
+    assert '[ "$RELEASE" = 1 ] || install -m 755 "$APP_DIR/deploy/wonderful.initd" /etc/init.d/wonderful\n' in HEAD
     for needle in ("#!/sbin/openrc-run", 'name="wonderful"', 'command_user="wonderful"', "supervise-daemon",
-                   "--chdir /opt/wonderful", "app:app", "/var/log/wonderful.log", "${PORT}"):
+                   "--chdir ${wonderful_dir}", "wonderful_dir=/opt/wonderful\n", "app:app", "/var/log/wonderful.log", "${PORT}"):
         assert needle in s, needle
+
+
+def test_a_host_ha_deploy_deploys_to_keeps_its_app_and_its_running_service():
+    # the rest (the unpacked release, the untouched init script and pid) is run for real in deploy/rehearse.sh
+    assert 'if [ -e "$APP_DIR/current" ] || [ -L "$APP_DIR/current" ]; then RELEASE=1;' in HEAD
+    assert HEAD.index("RELEASE=1;") < HEAD.index("rc-service wonderful stop >/dev/null")
+    assert '[ "$RELEASE" = 0 ] && [ -x /etc/init.d/wonderful ] && rc-service wonderful stop' in HEAD
+    swap = HEAD.split('if [ "$RELEASE" = 1 ]; then\n', 1)[1].split("\nfi\n", 1)[0]
+    kept, replaced = swap.split("\nelse\n")
+    assert "mv " not in kept and "rm " not in kept and 'mv "$APP_DIR.new" "$APP_DIR"' in replaced
 
 
 def test_existing_port_is_kept():
@@ -118,7 +125,7 @@ def test_existing_port_is_kept():
 
 
 def test_backup_job_and_uninstall():
-    assert 'install -m 755 "$APP_DIR/ops/wonderful-backup" /etc/periodic/daily/wonderful-backup' in HEAD
+    assert 'install -m 755 "$PAYLOAD/ops/wonderful-backup" /etc/periodic/daily/wonderful-backup' in HEAD
     block = HEAD[HEAD.index('"--uninstall"'):HEAD.index("exit 0")]
     for gone in ("/etc/init.d/wonderful", "/etc/periodic/daily/wonderful-backup", '"$APP_DIR"'):
         assert gone in block, gone
@@ -130,7 +137,7 @@ def test_nightly_refresh_job_and_uninstall():
                   HEAD, re.S)
     assert m, "the wonderful-refresh wrapper is not written and made executable"
     wrapper = m.group(1)
-    assert wrapper.startswith("#!/bin/sh") and "/opt/wonderful/ops/wonderful-refresh" in wrapper
+    assert wrapper.startswith("#!/bin/sh") and '"$APP/ops/wonderful-refresh"' in wrapper
     assert ">> /var/log/ops.log" in wrapper
     subprocess.run(["sh", "-n"], input=wrapper, text=True, check=True)
     block = HEAD[HEAD.index('"--uninstall"'):HEAD.index("exit 0")]
@@ -153,16 +160,6 @@ def test_health_check_added_once(tmp_path, initial):
     subprocess.run(["sh", "-n", str(ops)], check=True)
 
 
-def test_build_ships_every_top_level_module():
-    # gunicorn imports app:app, which imports its siblings: a module left out of build.sh installs cleanly and then
-    # fails at import on the host.
-    cp = next(line for line in BUILD.splitlines() if line.startswith("cp -r ")).split()
-    missing = [p.name for p in ROOT.glob("*.py") if p.name not in cp]
-    assert not missing, f"installer/build.sh does not ship {missing}"
-    for item in ("static", "ops", ".env.example", "README.md"):
-        assert item in cp, item
-
-
 def test_split_modules_are_listed_in_app():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     listed = re.search(r"_SPLIT_MODULES = \(([^)]*)\)", src).group(1)
@@ -177,6 +174,10 @@ def test_built_installer_carries_the_app(tmp_path):
     import base64, io
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(payload)), mode="r:gz") as tar:
         names = set(tar.getnames())
+    # every module: gunicorn imports app:app, which imports its siblings, so one left out installs cleanly and then fails
+    # at import on the host
+    for f in [f"wonderful/{p.name}" for p in ROOT.glob("*.py")] + ["wonderful/README.md", "wonderful/.env.example", "wonderful/deploy/wonderful.initd"]:
+        assert f in names, f
     for f in ("wonderful/app.py", "wonderful/auth.py", "wonderful/static/js/package.json", "wonderful/static/js/main.js",
               "wonderful/static/fonts/figtree-latin-wght.woff2", "wonderful/ops/wonderful-backup",
               "wonderful/providers.py", "wonderful/data/services.json", "wonderful/static/js/settings.js"):

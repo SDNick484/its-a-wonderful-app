@@ -3,7 +3,8 @@
 A phone-first Christmas movie picker for one family, built like its sibling Matinee (`SDNick484/matinee`). A Flask
 app (`app.py`: the Flask object, request hooks and every route) with route-free code in sibling modules
 (`settings.py`, `common.py`, `db.py`, `auth.py`, and more as tasks add them), SQLite, a vanilla-JS SPA (`static/`,
-native ES modules in `static/js/`), and an Alpine/OpenRC installer (`installer/`). The design is
+native ES modules in `static/js/`), an Alpine/OpenRC installer (`installer/`), and the files ha-deploy's release mode
+deploys it with (`deploy/`). The design is
 `docs/superpowers/specs/2026-11-18-its-a-wonderful-app-design.md`; the plan, task by task, is
 `docs/superpowers/plans/2026-11-18-its-a-wonderful-app.md`. Read the code before proposing changes; trust the code
 over any doc that disagrees.
@@ -11,8 +12,8 @@ over any doc that disagrees.
 **Python modules.** The sibling modules never import `app`, and none holds the Flask object, so a route, an `@app`
 hook or an `app.logger` call stays in `app.py` (a sibling logs with `flask.current_app.logger`). `app.py` re-exports
 every sibling name: patch and read `app.X` in tests and ops scripts, never the sibling module, because `_AppModule`
-copies a write to `app.X` into each module that holds `X`. A new module goes in `_SPLIT_MODULES` and in
-`installer/build.sh`'s `cp` line (`tests/test_installer_static.py` fails otherwise).
+copies a write to `app.X` into each module that holds `X`. A new module goes in `_SPLIT_MODULES`
+(`tests/test_installer_static.py` fails otherwise); `deploy/build.sh` ships every top-level `*.py` by itself.
 
 ## Engineering rules
 
@@ -34,9 +35,10 @@ copies a write to `app.X` into each module that holds `X`. A new module goes in 
    added to CI goes in the gate script.
 5. **Auth.** There is no anonymous view of any data. Every route has `@editor_required` (LAN host, Cloudflare
    Access JWT for `ADMIN_EMAILS`, or `WONDERFUL_API_KEY`), except `/hooks/*` (`@hook_required`: `X-Hook-Secret` =
-   `HA_HOOK_SECRET`), `/static/`, and `/healthz` (`@public`: `{"status": "ok"}` or a 503, nothing else, so a
-   monitor that cannot sign in can tell the app is up). `tests/test_auth.py` walks every rule in `app.url_map` and
-   pins the public routes in `PUBLIC_ROUTES`; a new route must pass it, and adding a public one is Nick's call.
+   `HA_HOOK_SECRET`), `/static/`, and `/healthz` (`@public`: `{"status": "ok"}` or a 503, each with the running
+   `commit` when it is known, nothing else, so a monitor that cannot sign in can tell the app is up).
+   `tests/test_auth.py` walks every rule in `app.url_map` and pins the public routes in `PUBLIC_ROUTES`; a new route
+   must pass it, and adding a public one is Nick's call.
 6. **Phone-first.** Android Chrome at 412 px is the primary screen: at least 3 poster columns and no horizontal
    scroll at 412 px and 360 px, tap targets ≥ 44 px, text contrast ≥ 4.5:1 (WCAG AA) including over themes. A UI
    change gets a Playwright check in the smoke tests (`tests/test_ui_*.py`, run by the ui-smoke job). Colours in
@@ -44,7 +46,7 @@ copies a write to `app.X` into each module that holds `X`. A new module goes in 
    floor (`--scrim-min`), and a new text colour is added to `TOKENS` in `tests/test_theme_ui.py`, which checks it over
    a white drawing.
 7. **Settings.** Every new setting goes in `.env.example` (with a comment line above it), in `settings.py`, in the
-   installer's `add_setting` list (add missing keys, never overwrite), and in the init script's `export` line
+   installer's `add_setting` list (add missing keys, never overwrite), and in the `export` line of `deploy/wonderful.initd`
    (`tests/test_installer_static.py` checks all four). Anything new in `$DATA_DIR` must be covered by
    `ops/wonderful-backup` and kept by the installer.
 8. **Ratings.** 0.0–10.0 in 0.5 steps (`common.validate_rating`, 400 otherwise). Matinee receives the per-person
@@ -62,6 +64,26 @@ copies a write to `app.X` into each module that holds `X`. A new module goes in 
     (`rc-service wonderful restart`), never systemd, and say `vim`, not `vi`. A feature that changes what the app
     does updates `README.md` in the same PR.
 
+## Deployment
+
+[ha-deploy](https://github.com/SDNick484/ha-deploy)'s release mode deploys every green merge to `main`; its
+`docs/contract.md` is the specification. These change together:
+
+- `deploy/app.toml` is the manifest. `apk_packages` is the installer's `apk add` list, and a new top-level file or folder
+  that the running app does not need goes in `ignore_paths`. No `migrate` (the app migrates when it starts), and no
+  `[[cron]]` (both nightly jobs run as root, so the installer keeps them).
+- `deploy/build.sh` is the one list of what ships, for a release and for the installer's payload (`installer/build.sh` runs
+  it). It never writes `COMMIT`: ha-deploy writes it into a release, `installer/build.sh` into the payload.
+- `deploy/wonderful.initd` is the init script, installed by both. It, the installer, and the nightly refresh job use
+  `/opt/wonderful/current` when it exists, and `/opt/wonderful` otherwise.
+- `/healthz` reads `commit` from `COMMIT` on every request. ha-deploy compares it with the commit it deployed, so never
+  cache or shorten it.
+- `deploy/rehearse.sh` runs a real install, adopt, deploy, and rollback. A change to `deploy/`, `installer/`, `ops/`, or
+  `/healthz` runs it before the PR, on a commit: `sh scripts/gate.sh release` (needs Docker and the network; it must end
+  with `ALL OK`).
+
+`tests/test_release_static.py` checks what can be checked without the deployer.
+
 ## Workflow (Superpowers)
 
 - Specs: `docs/superpowers/specs/YYYY-MM-DD-<feature>-design.md`
@@ -77,7 +99,7 @@ after the deploy, and what should show.
 
 Run the gate and report its result before opening the PR. It is one command, and it runs everything CI runs
 (ruff, shellcheck, the whole pytest suite with the Playwright smoke required, `node --check`, and the installer
-build):
+build) but the release rehearsal (see Deployment):
 
 ```sh
 sh scripts/gate.sh
@@ -86,8 +108,8 @@ sh scripts/gate.sh
 It uses `.venv/bin` when there is one (`python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt &&
 .venv/bin/python -m playwright install chromium`). Report pytest's summary line and any skip with its reason; with
 the gate's `REQUIRE_UI=1` a missing browser fails rather than skips. The steps also run one at a time:
-`sh scripts/gate.sh lint|test|ui|js|build`.
+`sh scripts/gate.sh lint|test|ui|js|build|release`.
 
-Then push the branch, open a PR against `main` (do not merge it), and wait for CI: all seven jobs must finish green:
+Then push the branch, open a PR against `main` (do not merge it), and wait for CI: all eight jobs must finish green:
 Lint (shellcheck + ruff), UI smoke (Playwright + Chromium, 412 px), Python 3.10, 3.11, 3.12 and 3.13 on Ubuntu,
-and Alpine. If one fails, fix it, push, and wait again.
+release (the rehearsal), and Alpine. If one fails, fix it, push, and wait again.

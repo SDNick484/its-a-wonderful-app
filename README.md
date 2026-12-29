@@ -11,7 +11,9 @@ and the build plan is [`docs/superpowers/plans/2026-11-18-its-a-wonderful-app.md
 
 ## What works today
 
-- `GET /healthz` → `{"status": "ok"}` with no sign-in, for a monitor; it says nothing else.
+- `GET /healthz` → `{"status": "ok", "commit": "<sha>"}` with no sign-in, for a monitor and for ha-deploy; it says
+  nothing else. `commit` is the commit that is running, and is left out when the install does not know it (a development
+  tree).
 - The app skeleton: the page, `GET /api/health` → `{"ok": true, "schema": "3"}`, and the whole database
   schema (v3).
 - **The list.** The **+** button opens a sheet: search TMDB by title, tap **Add to our list**, and the grid gains
@@ -249,15 +251,65 @@ tail -f /var/log/wonderful.log
 sh setup-wonderful.sh --uninstall     # removes the app, service and nightly jobs; keeps data, config and backups
 ```
 
+### Continuous deployment
+
+The installer is how the app gets onto a host. After that, [ha-deploy](https://github.com/SDNick484/ha-deploy)'s
+release mode can deploy every green merge to `main` by itself. What it needs from this repo is in `deploy/`:
+`app.toml` is the manifest, `build.sh` builds a release without root, and `wonderful.initd` is the init script. A
+release lives in `/opt/wonderful/releases/<commit>`, and `/opt/wonderful/current` points at the running one. Before
+each deploy the deployer snapshots `/var/lib/wonderful` (without `posters/`, which TMDB serves again and the nightly
+backup keeps), then it checks `/healthz` for the commit it deployed, and puts the previous release and the snapshot
+back if the new one does not answer.
+
+What the host needs is ha-deploy itself and one line in its registry, `/etc/ha-deploy/projects.conf` (on one line;
+the port is the host's own, the `PORT` in `/etc/conf.d/wonderful`):
+
+```
+wonderful name="Wonderful" mode=release repo=<owner>/its-a-wonderful-app src=/srv/apps/its-a-wonderful-app dest=/opt/wonderful service=wonderful user=wonderful health=http://127.0.0.1:<port>/healthz checks="release"
+```
+
+To hand an installed app over to it (`deploy` has no login shell: "as `deploy`" means
+`su -s /bin/sh deploy -c '<command>'` as root):
+
+1. Merge, and wait for CI on `main`.
+2. Upgrade by hand one last time: build the installer from a clean checkout of `main` and run it on the host, as above.
+   `/healthz` now reports the commit, and the nightly refresh job knows about `current`.
+3. On the host as `deploy`: `git clone https://github.com/<owner>/its-a-wonderful-app /srv/apps/its-a-wonderful-app`.
+4. As root: add the line above to the registry (`vim /etc/ha-deploy/projects.conf`).
+5. As `deploy`: `ha-deploy manifest-check /srv/apps/its-a-wonderful-app/deploy/app.toml --project wonderful`. Then as
+   root: `rc-service ha-deploy reload`.
+6. As `deploy`: `ha-deploy adopt wonderful`, and watch each step. It builds and starts the commit that `/healthz` reports.
+7. Check that `/healthz` still shows the commit, and that `rc-update show default` lists `wonderful`.
+8. Later, once the app has run from `current` for a while, remove what the old install left in `/opt/wonderful`:
+   everything beside `releases/` and `current`.
+
+If step 2 was skipped, `/healthz` reports no commit: adopt with `--sha <the head of main>` (it has to be a commit that has
+`deploy/app.toml`), and run the new installer once before step 8, or the nightly refresh stops with the files it runs.
+
+Afterwards:
+
+- Once `/opt/wonderful/current` exists the installer no longer upgrades the app: a re-run leaves `/opt/wonderful`,
+  `/etc/init.d/wonderful`, and the running service alone, and only adds missing settings, the health check, and the two
+  nightly jobs. Never run an installer built before this section on such a host: it replaces `/opt/wonderful`,
+  releases and all.
+- The nightly backup and refresh stay the installer's, because both run as root (the refresh reads its keys from the
+  root-only `/etc/conf.d/wonderful`), and a job in the manifest would run as the service user. A deploy does not update
+  the backup job: re-run the installer when `ops/wonderful-backup` changes.
+- A release is replaced by the next deploy, so what `ops/prepare-theme` writes belongs in the repo, not on the host.
+- Before `--uninstall`, remove the line from the registry.
+- `deploy/rehearse.sh` runs all of it with the real deployer in an Alpine container: `sh scripts/gate.sh release` (the
+  CI `release` job).
+
 ### Nightly refresh
 
-`/etc/periodic/daily/wonderful-refresh` (a two-line wrapper the installer writes around `ops/wonderful-refresh`) runs
+`/etc/periodic/daily/wonderful-refresh` (a small wrapper the installer writes around `ops/wonderful-refresh`) runs
 every night as root and appends to `/var/log/ops.log`. It re-reads TMDB's watch providers for every movie whose
 cache is over 7 days old, and asks Matinee about every movie never checked or last checked over a day ago, or with a
 family rating Matinee hasn't received yet (asking again is what sends it, unless Matinee changed meanwhile). Then it
 sends Matinee the watches of movies finished while it was down. Last, it asks Wikidata for the Netflix title id of
 each movie on Netflix that has none checked in the last 30 days (and none set by hand). If TMDB has no token, or Matinee
-is down or refuses the key, or Wikidata doesn't answer, that part stops at the first failure and the rest wait for tomorrow. Run it by hand with `/opt/wonderful/ops/wonderful-refresh` (`--dry-run` says what it would ask).
+is down or refuses the key, or Wikidata doesn't answer, that part stops at the first failure and the rest wait for tomorrow. Run it by hand with `/opt/wonderful/ops/wonderful-refresh` (`--dry-run` says what it would ask); on a host that
+ha-deploy deploys to, this and every other script is in `/opt/wonderful/current/ops/`.
 
 ### Backups
 
@@ -280,7 +332,8 @@ so after setting the token, run it once as root:
 ```
 
 It prints `added N, skipped M`. `--resolve` writes the ids back into the seed file it read: on the host that is the
-installed copy under `/opt/wonderful/data/`, so copy the result back to the repo's `data/seed-movies.json` and commit it. The certifications in the file are a hint: TMDB's value is kept,
+installed copy under `/opt/wonderful/data/`, so copy the result back to the repo's `data/seed-movies.json` and commit it (under ha-deploy it is in
+`/opt/wonderful/current/data/`, and the next deploy replaces it, so copy it back first). The certifications in the file are a hint: TMDB's value is kept,
 and a difference is printed. The script hands the data folder back to the service user, so the service keeps
 working after a root run.
 
@@ -311,7 +364,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m playwright install chromium     # for the UI smoke test
 cp .env.example .env                                # then set DATA_DIR=./data and whatever keys you have
 .venv/bin/python app.py                             # http://localhost:8772/
-sh scripts/gate.sh                                  # everything CI checks
+sh scripts/gate.sh                                  # everything CI checks but the release rehearsal
+sh scripts/gate.sh release                          # that one: Docker, the network, and a commit (it tests HEAD)
 ```
 
 Runtime dependencies are Alpine `py3-*` packages only; `requirements-dev.txt` is for tests and lint. Rules for

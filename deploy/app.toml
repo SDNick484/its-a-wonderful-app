@@ -1,0 +1,28 @@
+# What ha-deploy's release mode needs to deploy this repo on every green merge to main
+# (https://github.com/SDNick484/ha-deploy, docs/contract.md). Nothing here is host specific: the
+# health URL and the pins this file must stay inside are in the deploy host's own registry.
+# deploy/rehearse.sh (the CI `release` job) runs a real adopt, deploy, and rollback with it.
+schema = 1
+service_user = "wonderful"
+services = ["wonderful"]
+# The same list as the `apk add` in installer/setup-head.sh (tests/test_release_static.py compares
+# them): the app runs on Alpine's own gunicorn and Python packages, so a release holds no venv.
+apk_packages = ["python3", "py3-flask", "py3-gunicorn", "py3-pillow", "py3-jwt", "py3-cryptography", "sqlite", "tzdata"]
+# wonderful.db, posters/, and art/. Snapshotted before every deploy and put back after a failed one.
+data_dirs = ["/var/lib/wonderful"]
+# posters/ is TMDB's posters and backdrops. It is most of the data directory and only grows with
+# the list, TMDB serves it again, and the nightly ops/wonderful-backup keeps a copy, so it stays
+# out of the snapshots; a rollback leaves it as it is. art/ was prepared by hand and stays in.
+snapshot_exclude = ["/var/lib/wonderful/posters"]
+build = ["sh", "deploy/build.sh"]
+# A cold start takes 0.2 to 2 seconds in the rehearsal; the rest is margin for a small, busy host.
+health_timeout_s = 60
+# Changes to these alone don't change what runs, so they don't need a deploy.
+ignore_paths = [".env.example", ".github", ".gitignore", "CLAUDE.md", "README.md", "art", "deploy/rehearse.sh", "docs", "installer", "pytest.ini", "requirements-dev.txt", "ruff.toml", "scripts", "tests"]
+
+# No migrate: the app creates and migrates its schema when it starts (db.init_db). No [[cron]]: a
+# job here runs as the service user with an empty environment, and both nightly jobs need root (the
+# refresh reads its keys from the root-only /etc/conf.d/wonderful, the backup writes to
+# /var/backups), so they stay the ones the installer puts in /etc/periodic/daily.
+[init_scripts]
+wonderful = "deploy/wonderful.initd"

@@ -91,6 +91,44 @@ def test_healthz_is_503_without_details_when_the_database_fails(anon_client, mon
     assert b"secret" not in r.data
 
 
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_healthz_reports_the_commit_beside_the_code_on_every_request(anon_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(app, "APP_DIR", tmp_path)
+    assert anon_client.get("/healthz").get_json() == {"status": "ok"}          # no COMMIT file: no key
+    for sha in (SHA, SHA[::-1]):                                               # read again each time, never cached
+        (tmp_path / "COMMIT").write_text(f"{sha}\nexample/app\n")
+        r = anon_client.get("/healthz")
+        assert r.status_code == 200 and r.get_json() == {"status": "ok", "commit": sha}
+    (tmp_path / "COMMIT").unlink()
+    assert anon_client.get("/healthz").get_json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("text", ["", "\n", SHA[:7], SHA[:39] + "\n", SHA + "0\n", SHA.upper() + "\n", " " + SHA + "\n", SHA + " \n",
+                                  SHA + "\r\n", "\n" + SHA + "\n", "g" * 40 + "\n", "commit " + SHA + "\n", "\u00e9" * 40, SHA * 200])
+def test_healthz_leaves_out_a_malformed_commit(anon_client, monkeypatch, tmp_path, text):
+    monkeypatch.setattr(app, "APP_DIR", tmp_path)
+    (tmp_path / "COMMIT").write_bytes(text.encode())
+    r = anon_client.get("/healthz")
+    assert r.status_code == 200 and r.get_json() == {"status": "ok"}
+
+
+def test_healthz_leaves_out_a_commit_it_cannot_read(anon_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(app, "APP_DIR", tmp_path)
+    (tmp_path / "COMMIT").mkdir()
+    assert anon_client.get("/healthz").get_json() == {"status": "ok"}
+
+
+def test_healthz_reports_the_commit_on_a_503_too(anon_client, monkeypatch, tmp_path):
+    # ha-deploy counts a 503 with the right commit as deployed: a database problem is not the release's fault
+    monkeypatch.setattr(app, "APP_DIR", tmp_path)
+    monkeypatch.setattr(app, "get_db", lambda: 1 / 0)
+    (tmp_path / "COMMIT").write_text(f"{SHA}\nexample/app\n")
+    r = anon_client.get("/healthz")
+    assert r.status_code == 503 and r.get_json() == {"status": "unavailable", "commit": SHA}
+
+
 def test_healthz_does_not_open_the_rest(anon_client):
     assert anon_client.get("/healthz").status_code == 200
     for path in ("/", "/api/health", "/api/me", "/api/movies"):
