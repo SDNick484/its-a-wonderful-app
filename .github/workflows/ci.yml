@@ -103,6 +103,8 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the deployer cannot fetch from a shallow clone
 
       - name: Rehearse install, adopt, deploy and rollback
         run: sh scripts/gate.sh release
