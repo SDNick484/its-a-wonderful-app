@@ -1,15 +1,15 @@
 # Development and CI only. On the host the app runs on Alpine py3-* packages (installer/setup-head.sh); nothing
 # here is installed there.
-Flask>=3.0.0
-PyJWT>=2.8.0
-cryptography>=42.0.0
-pytest>=8.0.0
+Flask>=3.1.3
+PyJWT>=2.15.1
+cryptography>=51.0.1
+pytest>=9.2.0
 # tests/test_release_static.py reads deploy/app.toml; Python 3.11 and later have tomllib
-tomli>=2.0.0; python_version < "3.11"
+tomli>=2.5.0; python_version < "3.11"
 # Image pipeline tests (tests/test_prepare_theme.py); the app's runtime copy is py3-pillow from apk (installer/setup-head.sh)
-Pillow>=10.0.0
+Pillow>=12.3.0
 # UI smoke tests (tests/test_ui_smoke.py); Chromium comes from `python -m playwright install chromium`
-playwright>=1.48
+playwright>=1.66.1
 # Lint, pinned so a new release cannot turn CI red on its own (same pins as .github/workflows/ci.yml)
-ruff==0.16.9
+ruff==0.17.8
 shellcheck-py==0.11.0.1
