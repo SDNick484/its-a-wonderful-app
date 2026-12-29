@@ -1,10 +1,11 @@
 """Helpers every part of the app shares: text cleaning, the JSON error response, rating validation and rounding,
 and the host's local date. No Flask object and no routes here (see CLAUDE.md)."""
-import datetime as dt, json, math, os
+import datetime as dt, json, math, os, re
 
 from flask import abort, has_app_context, jsonify
 from werkzeug.wrappers import Response as WerkzeugResponse
 
+COMMIT_RE = re.compile(rb"[0-9a-f]{40}\n?")
 RATING_ERROR = "Rating must be a number between 0.0 and 10.0 in 0.5 steps."
 
 
@@ -23,6 +24,18 @@ def make_err(status, msg, **extra):
         r.status_code = status
         return r
     return WerkzeugResponse(json.dumps({"error": msg, **extra}), status=status, mimetype="application/json")
+
+
+def read_commit(path):
+    """The commit on line 1 of a COMMIT file (written by ha-deploy into a release, by installer/build.sh into the
+    installer's payload), or None when the file is absent, unreadable or does not start with a full SHA: 40 lowercase
+    hex digits, alone on the line."""
+    try:
+        with open(path, "rb") as f:
+            line = f.readline(64)
+    except OSError:
+        return None
+    return line[:40].decode("ascii") if COMMIT_RE.fullmatch(line) else None
 
 
 def validate_rating(v):

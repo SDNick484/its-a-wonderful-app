@@ -5,7 +5,8 @@ app.py holds the Flask object, the request hooks and every route. The logic live
 
 Routes (every one needs an editor, auth.editor_required, except where noted):
   /                 the single-page app (static/index.html with versioned modules)
-  /healthz          no sign-in: {"status": "ok"}, or 503 {"status": "unavailable"}; for a monitor, nothing else
+  /healthz          no sign-in: {"status": "ok"}, or 503 {"status": "unavailable"}, each with "commit": "<the running
+                    commit's SHA>" when it is known; for a monitor and the deployer, nothing else
   /api/health       {"ok": true, "schema": "1"}
   /api/me           {"editor": "<who>"}
   /api/tmdb/search  TMDB search for the add sheet (?q=)
@@ -54,7 +55,7 @@ from settings import CF_TEAM_DOMAIN, CF_AUD, ADMIN_EMAILS, LAN_EDIT, LAN_HOSTS, 
 from settings import TMDB_READ_TOKEN, TMDB_API, TMDB_IMG, MATINEE_URL, MATINEE_API_KEY, HA_WEBHOOK_URL  # noqa: F401
 from settings import HA_PLAY_WEBHOOK_URL  # noqa: F401
 from settings import ANTHROPIC_API_KEY, AI_MODEL, AI_DAILY_CAP, AI_TIMEOUT, UA, SERVICES_FILE  # noqa: F401
-from common import RATING_ERROR, clean, make_err, validate_rating, round_half_up, today, now_iso  # noqa: F401
+from common import RATING_ERROR, clean, make_err, read_commit, validate_rating, round_half_up, today, now_iso  # noqa: F401
 from db import SCHEMA, SCHEMA_VERSION, connect, get_db, migrate, init_db  # noqa: F401
 from auth import KEY_IDENTITY, presented_key, lan_host, access_identity, cross_site  # noqa: F401
 from auth import editor_required, hook_required, public  # noqa: F401
@@ -66,7 +67,7 @@ import titles, wikidata  # noqa: F401
 # ===================================================================== split modules
 # app.py re-exports every name the sibling modules define, so `app.X` works everywhere. A write to app.X (monkeypatch
 # in the tests) also rebinds X in each split module that holds it, so their code reads the new value. Patch app.X,
-# never the sibling module. A new module goes here and in installer/build.sh's cp line.
+# never the sibling module. A new module goes here (deploy/build.sh ships every top-level *.py by itself).
 _SPLIT_MODULES = ("settings", "common", "db", "auth", "tmdb", "ai", "images", "matinee", "movies", "people", "providers", "randomizer",
                   "ratings", "search", "sync", "ha", "play", "viewings", "themes", "worth",
                   "watched_days", "wikidata", "titles")
@@ -189,12 +190,16 @@ def static_files(p):
 @public
 def healthz():
     """Is the app up and can it read its database? The one route with no sign-in (CLAUDE.md rule 5), so a
-    monitor that cannot sign in still gets an answer. It says nothing else: no schema, no counts, no error text."""
+    monitor that cannot sign in still gets an answer. `commit` is line 1 of COMMIT beside app.py, read on every request
+    and never cached, because ha-deploy compares it with the commit it deployed; it is left out when there is none. It
+    says nothing else: no schema, no counts, no error text."""
+    commit = read_commit(APP_DIR / "COMMIT")
+    body = {"commit": commit} if commit else {}
     try:
         get_db().execute("SELECT 1").fetchone()
-        resp, code = jsonify(status="ok"), 200
+        resp, code = jsonify(status="ok", **body), 200
     except Exception:  # noqa: BLE001 - whatever is wrong, the monitor only learns that something is
-        resp, code = jsonify(status="unavailable"), 503
+        resp, code = jsonify(status="unavailable", **body), 503
     resp.headers["Cache-Control"] = "no-store"
     return resp, code
 
