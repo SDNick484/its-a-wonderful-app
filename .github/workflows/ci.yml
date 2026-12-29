@@ -93,6 +93,20 @@ jobs:
       - name: pytest and node --check on every ES module
         run: sh scripts/gate.sh test js
 
+  # A real adopt, deploy and rollback with the pinned ha-deploy, in the Alpine release of the deploy host. ha-deploy only
+  # deploys commits whose checks passed, so this job keeps a broken build, init script or installer off the host. It has no
+  # `name:` on purpose: the host's registry names the check `release`.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rehearse install, adopt, deploy and rollback
+        run: sh scripts/gate.sh release
+
   test-alpine:
     name: Alpine Linux Container (production parity)
     runs-on: ubuntu-latest
@@ -116,6 +130,7 @@ jobs:
             sqlite \
             tzdata \
             nodejs \
+            git \
             bash \
             tar
 

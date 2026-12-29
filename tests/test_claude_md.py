@@ -22,11 +22,11 @@ def test_the_gate_is_one_documented_command():
 
 
 def test_every_ci_job_is_named():
-    assert set(ci_jobs()) == {"lint", "ui-smoke", "test-python", "test-alpine"}
+    assert set(ci_jobs()) == {"lint", "ui-smoke", "test-python", "release", "test-alpine"}
     done = done_section()
-    for name in ("Lint (shellcheck + ruff)", "UI smoke", "Python 3.10", "3.11", "3.12", "3.13", "Alpine"):
+    for name in ("Lint (shellcheck + ruff)", "UI smoke", "Python 3.10", "3.11", "3.12", "3.13", "release (the rehearsal)", "Alpine"):
         assert name in done, name
-    assert "seven" in done
+    assert "eight" in done
 
 
 def test_ci_runs_on_pull_requests_to_main_on_four_pythons():
@@ -39,7 +39,7 @@ def test_ci_jobs_run_gate_steps_and_together_cover_the_whole_gate():
     steps = set()
     for args in re.findall(r"run: sh scripts/gate\.sh ([a-z ]+)$", CI, re.M):
         steps |= set(args.split())
-    assert steps == {"lint", "test", "ui", "js", "build"}
+    assert steps == {"lint", "test", "ui", "js", "build", "release"}
     for step in steps:
         assert f"step_{step}() {{" in GATE, step
 
@@ -53,7 +53,7 @@ def test_the_full_gate_requires_the_ui_smoke():
 
 
 def test_the_gate_lints_every_shell_script():
-    assert "installer/*.sh scripts/*.sh ops/*" in GATE
+    assert "installer/*.sh scripts/*.sh ops/* deploy/*.sh" in GATE
     assert "shellcheck -s sh" in GATE and "ruff check ." in GATE
 
 
